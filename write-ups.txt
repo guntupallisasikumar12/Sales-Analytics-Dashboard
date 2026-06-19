@@ -1,0 +1,90 @@
+# Task 11 Write-Up
+1. Monthly Revenue SQL Query and Explanation
+The Query I Wrote:
+SELECT DATE_FORMAT(s.sold_on, '%b %Y') AS month,
+       YEAR(s.sold_on)                 AS yr,
+       MONTH(s.sold_on)                AS mo,
+       SUM(s.total_amount)             AS revenue
+FROM sales s
+JOIN products p   ON s.product_id  = p.id
+JOIN categories c ON p.category_id = c.id
+GROUP BY yr, mo, month
+ORDER BY yr, mo;
+
+ What DATE_FORMAT does:
+
+When I store sales in the database, the date is saved as `2025-10-15` — year, month, day. But I don't want to show that on my chart. I want it to say `Oct 2025` so it's readable.
+
+That's what `DATE_FORMAT` does. I pass it the date column and a format string:
+
+DATE_FORMAT(s.sold_on, '%b %Y')
+
+`%b` gives me the short month name like Jan, Feb, Mar. `%Y` gives me the 4-digit year. So any date in October 2025 comes out as the string `Oct 2025`. This is what shows up on the x-axis of my line chart.
+
+I also pull out `YEAR()` and `MONTH()` as separate numbers because if I try to sort by the formatted string alphabetically, Apr comes before Jan which is completely wrong. By sorting on the actual year and month numbers with `ORDER BY yr, mo`, I get the correct chronological order on the chart.
+
+What GROUP BY does:
+
+Without GROUP BY, my query returns one row for every single sale. That means 200 rows. I can't draw a monthly chart with 200 individual points — I need one total per month.
+
+GROUP BY collapses all the rows that share the same year and month into a single row. Then `SUM(total_amount)` adds up all the sale amounts in that group. So all 20 sales from October 2025 become one row showing the total revenue for October. That's exactly what Recharts needs to draw one point per month on the line chart.
+
+2. How Charts Re-Fetch When Date Filter Changes
+
+When I first thought about this I wasn't sure how all the charts update at once just from changing one date input. After building it I understood — it all comes down to `useEffect` and the dependency array.
+
+Here's what actually happens step by step:
+
+The user picks a date in the FilterBar. The `onChange` on the date input fires and calls the `update` function which calls `setFilters` in App.jsx. The filters state changes from `{ from: "" }` to `{ from: "2025-01-01" }`.
+
+Because that state lives in App.jsx and gets passed as a prop to every component, React re-renders all of them with the new filters value.
+
+Now here's the important part — every chart component has this:
+
+useEffect(() => {
+    fetchMonthly(params).then(r => setData(r.data));
+}, [filters]);
+
+The `[filters]` at the end is the dependency array. It tells React — watch this value. Every time it changes, run the code inside useEffect again. So when filters updates with the new date, React sees the change and immediately runs the fetch again with the new params.
+
+If I had written `[]` instead of `[filters]`, the fetch would only run once when the component first loads and never again. The charts would never update when filters change. The dependency array is what makes the whole dashboard reactive.
+
+Since every component has `[filters]` in their useEffect, all 8 components re-fetch simultaneously when any filter changes. That's why all the charts update at the same time.
+
+
+ 3. Difference Between Bar Chart and Line Chart
+
+Honestly the simplest way I understood this is — a line chart is for time, a bar chart is for comparison.
+
+**Line Chart** is what I used for monthly revenue. I'm showing how revenue changes from January to December. The months are connected — January leads into February leads into March. The line between the points shows direction, whether revenue is going up or down. If I used bars for this it would be harder to see the trend because there's no visual flow between the months.
+
+**Bar Chart** is what I used for revenue by category. Electronics, Clothing, Food, Books, Sports — these are completely separate things. There's no connection between Electronics and Clothing. I just want to compare their sizes and see which one is bigger. Bars are perfect for this because the height of each bar directly represents the value and you can compare them side by side instantly.
+
+The wrong choice matters too. If I drew a line chart for category revenue, it would imply that Electronics somehow leads into Clothing which makes no logical sense. If I drew a bar chart for monthly revenue, it would be hard to spot trends like a seasonal spike in October because the bars don't show flow.
+
+So the rule I follow — if my x-axis is time and I want to show movement, I use a line chart. If I'm comparing separate independent categories, I use a bar chart.
+
+4. What ResponsiveContainer Does in Recharts
+
+Before I used ResponsiveContainer I tried setting a fixed width on my chart:
+
+jsx
+<LineChart width={700} height={300} data={data}>
+
+
+It worked fine on my screen but when I resized the browser the chart either got cut off or left a big empty space. It just didn't fit properly.
+
+ResponsiveContainer fixes this by wrapping the chart and watching the size of the parent div. Whatever size the parent is, the chart fills it:
+
+<ResponsiveContainer width="100%" height={280}>
+  <LineChart data={data}>
+    ...
+  </LineChart>
+</ResponsiveContainer>
+
+
+`width="100%"` means always fill the full width of whatever container it's inside. So on a big monitor it's wide. On a small laptop it's smaller. It adjusts automatically without me writing any extra JavaScript.
+
+This is especially important in my dashboard because I have the bar chart and pie chart sitting side by side in a two-column CSS grid. Each column is 50% of the screen. If the charts had fixed widths they would overflow or not fill the column properly. With ResponsiveContainer and `width="100%"` they always fill their column exactly regardless of screen size.
+
+Basically ResponsiveContainer is what makes charts behave like normal HTML elements that respond to the layout around them instead of being rigid fixed-size boxes that break things.
